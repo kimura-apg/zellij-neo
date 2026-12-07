@@ -478,6 +478,7 @@ pub enum ScreenContext {
     HostTerminalFocusChanged,
     SetClientHostTerminalEnv,
     ForwardDesktopNotifications,
+    ForwardKittyClipboard,
     PreviousSwapLayout,
     NextSwapLayout,
     ApplyTiledSwapLayout,

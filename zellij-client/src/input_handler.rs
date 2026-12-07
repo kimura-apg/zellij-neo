@@ -282,6 +282,18 @@ impl InputHandler {
                             raw_bytes,
                         });
                 },
+                Ok((InputInstruction::KittyClipboardFromHost(bytes), _error_context)) => {
+                    self.os_input.send_to_server(ClientToServerMsg::Action {
+                        action: Action::Write {
+                            key_with_modifier: None,
+                            bytes,
+                            is_kitty_keyboard_protocol: false,
+                        },
+                        terminal_id: None,
+                        client_id: None,
+                        is_cli_client: false,
+                    });
+                },
                 Ok((
                     InputInstruction::ForwardedReplyFromHostComplete { token, reply_bytes },
                     _error_context,

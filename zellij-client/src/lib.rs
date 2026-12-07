@@ -69,6 +69,8 @@ const ENABLE_HOST_THEME_NOTIFY: &str = "\u{1b}[?2031h";
 /// Cancel the CSI 2031 subscription (sent on detach / shutdown so we
 /// don't leave the host emitting DSR 997s into nothing).
 const DISABLE_HOST_THEME_NOTIFY: &str = "\u{1b}[?2031l";
+/// Cancel Kitty clipboard paste events (mode 5522), enabled only while the focused pane asks for it.
+const DISABLE_KITTY_PASTE_EVENTS: &str = "\u{1b}[?5522l";
 /// Actively query the current host theme (DSR 996). Reply arrives in the
 /// same `CSI ? 997 ; {1|2} n` form as unsolicited notifications, so the
 /// stdin parser handles both uniformly.
@@ -400,9 +402,10 @@ fn exit_after_startup_error(teardown: Option<TerminalTeardown>, message: String)
                 ""
             };
             let rendered = format!(
-                "{}{}{}{}{}{}{}\r\n{}\n",
+                "{}{}{}{}{}{}{}{}\r\n{}\n",
                 kitty_exit,
                 DISABLE_BRACKETED_PASTE,
+                DISABLE_KITTY_PASTE_EVENTS,
                 DISABLE_HOST_THEME_NOTIFY,
                 DISABLE_FOCUS_REPORTING,
                 EXIT_ALTERNATE_SCREEN,
@@ -571,6 +574,7 @@ pub(crate) enum InputInstruction {
     MouseEvent(zellij_utils::input::mouse::MouseEvent),
     AnsiStdinInstructions(Vec<AnsiStdinInstruction>),
     DesktopNotificationResponse(Vec<u8>),
+    KittyClipboardFromHost(Vec<u8>),
     /// The continuous host-reply parser closed a forwarding window (barrier
     /// reply seen or timeout fired). Payload is the accumulated raw bytes
     /// to ship to the server.
@@ -1968,8 +1972,12 @@ fn input_reporting_off_sequence(include_kitty_exit: bool) -> String {
         ""
     };
     format!(
-        "{}{}{}{}",
-        kitty_exit, DISABLE_BRACKETED_PASTE, DISABLE_HOST_THEME_NOTIFY, DISABLE_FOCUS_REPORTING
+        "{}{}{}{}{}",
+        kitty_exit,
+        DISABLE_BRACKETED_PASTE,
+        DISABLE_KITTY_PASTE_EVENTS,
+        DISABLE_HOST_THEME_NOTIFY,
+        DISABLE_FOCUS_REPORTING
     )
 }
 
@@ -2018,9 +2026,10 @@ fn terminal_teardown_message(
         ""
     };
     format!(
-        "{}{}{}{}{}{}{}{}{}{}\n",
+        "{}{}{}{}{}{}{}{}{}{}{}\n",
         kitty_exit,
         DISABLE_BRACKETED_PASTE,
+        DISABLE_KITTY_PASTE_EVENTS,
         DISABLE_HOST_THEME_NOTIFY,
         DISABLE_FOCUS_REPORTING,
         grapheme_cluster_exit,

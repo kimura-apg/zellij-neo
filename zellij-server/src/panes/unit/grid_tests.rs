@@ -11753,3 +11753,31 @@ pub fn diagnostics_count_lines_discarded_at_the_scrollback_limit() {
     assert_eq!(diagnostics.scrollback_lines, 10_000);
     assert_eq!(diagnostics.lines_discarded, 6);
 }
+
+#[test]
+fn osc_5522_is_relayed_verbatim_with_its_terminator() {
+    let mut grid = new_grid_for_forwarding_test();
+    let mut vte_parser = vt_parser::Parser::new();
+    vte_parser.feed(
+        &mut grid,
+        b"\x1b]5522;type=read:id=1;dGV4dC9wbGFpbg==\x1b\\",
+    );
+    vte_parser.feed(&mut grid, b"\x1b]5522;type=wdata:mime=aW1hZ2UvcG5n;\x07");
+    assert_eq!(
+        grid.pending_kitty_clipboard,
+        vec![
+            "\u{1b}]5522;type=read:id=1;dGV4dC9wbGFpbg==\u{1b}\\".to_string(),
+            "\u{1b}]5522;type=wdata:mime=aW1hZ2UvcG5n;\u{7}".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn mode_5522_toggles_the_paste_events_flag() {
+    let mut grid = new_grid_for_forwarding_test();
+    let mut vte_parser = vt_parser::Parser::new();
+    vte_parser.feed(&mut grid, b"\x1b[?5522h");
+    assert!(grid.kitty_clipboard_paste_events);
+    vte_parser.feed(&mut grid, b"\x1b[?5522l");
+    assert!(!grid.kitty_clipboard_paste_events);
+}

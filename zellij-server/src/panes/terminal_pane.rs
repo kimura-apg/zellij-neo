@@ -1022,6 +1022,14 @@ impl Pane for TerminalPane {
         self.grid.pending_clipboard_update.take()
     }
 
+    fn drain_kitty_clipboard(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.grid.pending_kitty_clipboard)
+    }
+
+    fn kitty_clipboard_paste_events(&self) -> bool {
+        self.grid.kitty_clipboard_paste_events
+    }
+
     fn drain_desktop_notifications(&mut self) -> Vec<PendingNotification> {
         self.grid.pending_desktop_notifications.drain(..).collect()
     }

@@ -2187,3 +2187,14 @@ fn grapheme_cluster_mode_is_not_settled_by_a_pane_barrier() {
     let own = parser.feed(b"\x1b[?62;22c");
     assert_eq!(grapheme_cluster_replies(&own.replies), vec![0]);
 }
+
+#[test]
+fn osc_5522_routes_into_kitty_clipboard_with_st_terminator() {
+    let mut p = StdinAnsiParser::new();
+    let out = p.feed(b"\x1b]5522;type=read:status=OK\x07");
+    assert!(out.residue.is_empty(), "OSC 5522 must not leak to residue");
+    assert_eq!(
+        out.kitty_clipboard,
+        vec![b"\x1b]5522;type=read:status=OK\x1b\\".to_vec()]
+    );
+}

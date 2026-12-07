@@ -712,6 +712,10 @@ pub enum ScreenInstruction {
         pane_id: u32,
         notifications: Vec<PendingNotification>,
     },
+    ForwardKittyClipboard {
+        pane_id: u32,
+        sequences: Vec<String>,
+    },
     PreviousSwapLayout(ClientId, Option<NotificationEnd>),
     NextSwapLayout(ClientId, Option<NotificationEnd>),
     ApplyTiledSwapLayout(ClientId, String, Option<NotificationEnd>),
@@ -1487,6 +1491,7 @@ impl From<&ScreenInstruction> for ScreenContext {
             ScreenInstruction::ForwardDesktopNotifications { .. } => {
                 ScreenContext::ForwardDesktopNotifications
             },
+            ScreenInstruction::ForwardKittyClipboard { .. } => ScreenContext::ForwardKittyClipboard,
             ScreenInstruction::PreviousSwapLayout(..) => ScreenContext::PreviousSwapLayout,
             ScreenInstruction::NextSwapLayout(..) => ScreenContext::NextSwapLayout,
             ScreenInstruction::ApplyTiledSwapLayout(..) => ScreenContext::ApplyTiledSwapLayout,
@@ -2238,6 +2243,7 @@ pub(crate) struct Screen {
     host_notification_protocol: HostNotificationProtocol,
     client_host_terminal_env: HashMap<ClientId, BTreeMap<String, String>>,
     last_forwarded_osc7: HashMap<ClientId, Option<String>>,
+    last_forwarded_kitty_paste_mode: HashMap<ClientId, bool>,
     pub attention: crate::attention::AttentionTracker,
     last_session_attention: Option<zellij_utils::attention::SessionAttention>,
     pub(crate) global_attention: Option<zellij_utils::attention::GlobalAttention>,
@@ -2621,6 +2627,7 @@ impl Screen {
             host_notification_protocol: HostNotificationProtocol::default(),
             client_host_terminal_env: HashMap::new(),
             last_forwarded_osc7: HashMap::new(),
+            last_forwarded_kitty_paste_mode: HashMap::new(),
             attention: crate::attention::AttentionTracker::default(),
             last_session_attention: None,
             global_attention: None,
@@ -6071,7 +6078,38 @@ impl Screen {
                 }
             }
 
-            if non_watcher_output_was_dirty || has_bell || has_osc7_update {
+            let mut has_kitty_paste_mode_update = false;
+            // The host only gets mode 5522 while the focused pane asked for it; otherwise a paste
+            // event would reach a pane that cannot answer it and the paste would be lost.
+            for (&client_id, &tab_index) in &self.active_tab_ids {
+                if self.watcher_clients.contains_key(&client_id) {
+                    continue;
+                }
+                let wanted = self.paste_buffer_read_enabled
+                    && self
+                        .tabs
+                        .get(&tab_index)
+                        .and_then(|tab| tab.get_active_pane(client_id))
+                        .map_or(false, |pane| pane.kitty_clipboard_paste_events());
+                let active = self
+                    .last_forwarded_kitty_paste_mode
+                    .get(&client_id)
+                    .copied()
+                    .unwrap_or(false);
+                if wanted != active {
+                    let sequence = if wanted { "\x1b[?5522h" } else { "\x1b[?5522l" };
+                    output.add_post_vte_instruction_to_client(client_id, sequence);
+                    self.last_forwarded_kitty_paste_mode
+                        .insert(client_id, wanted);
+                    has_kitty_paste_mode_update = true;
+                }
+            }
+
+            if non_watcher_output_was_dirty
+                || has_bell
+                || has_osc7_update
+                || has_kitty_paste_mode_update
+            {
                 let mut serialized_output = output.serialize().context(err_context)?;
                 self.pace_structured_payloads(&mut serialized_output)
                     .context(err_context)?;
@@ -6468,6 +6506,42 @@ impl Screen {
             return;
         }
         let _ = self.render(None);
+    }
+
+    fn is_kitty_clipboard_read(sequence: &str) -> bool {
+        sequence
+            .strip_prefix("\u{1b}]5522;")
+            .and_then(|rest| rest.split(';').next())
+            .map_or(false, |metadata| {
+                metadata.split(':').any(|pair| pair == "type=read")
+            })
+    }
+
+    fn forward_kitty_clipboard(&mut self, pane_id: u32, sequences: Vec<String>) {
+        let pane_id = PaneId::Terminal(pane_id);
+        let focused_clients: Vec<ClientId> = self
+            .active_tab_ids
+            .iter()
+            .filter(|(client_id, _)| !self.watcher_clients.contains_key(client_id))
+            .filter(|(client_id, tab_index)| {
+                self.tabs
+                    .get(tab_index)
+                    .and_then(|tab| tab.get_active_pane_id(**client_id))
+                    == Some(pane_id)
+            })
+            .map(|(client_id, _)| *client_id)
+            .collect();
+        let mut queued_anything = false;
+        for sequence in sequences {
+            if !self.paste_buffer_read_enabled && Self::is_kitty_clipboard_read(&sequence) {
+                continue;
+            }
+            self.queue_vte_instruction_for_clients(focused_clients.clone(), sequence);
+            queued_anything = true;
+        }
+        if queued_anything && !focused_clients.is_empty() {
+            let _ = self.render(None);
+        }
     }
 
     /// Clear bell notification for the currently focused pane of the given client.
@@ -7111,6 +7185,7 @@ impl Screen {
         self.background_plugin_subscriptions
             .retain(|(_plugin_id, c_id), _subscriptions| c_id != &client_id);
         self.last_forwarded_osc7.remove(&client_id);
+        self.last_forwarded_kitty_paste_mode.remove(&client_id);
         self.client_host_focused.remove(&client_id);
         self.client_notification_protocols.remove(&client_id);
         self.client_host_terminal_env.remove(&client_id);
@@ -13718,6 +13793,9 @@ pub(crate) fn screen_thread_main(
                 for (title, body) in shown {
                     screen.attention_notification(pane_id, title, body);
                 }
+            },
+            ScreenInstruction::ForwardKittyClipboard { pane_id, sequences } => {
+                screen.forward_kitty_clipboard(pane_id, sequences);
             },
             ScreenInstruction::PreviousSwapLayout(
                 client_id,

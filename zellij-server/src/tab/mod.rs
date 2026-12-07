@@ -838,6 +838,12 @@ pub trait Pane {
     fn drain_clipboard_update(&mut self) -> Option<String> {
         None
     }
+    fn drain_kitty_clipboard(&mut self) -> Vec<String> {
+        vec![]
+    }
+    fn kitty_clipboard_paste_events(&self) -> bool {
+        false
+    }
     fn drain_desktop_notifications(&mut self) -> Vec<PendingNotification> {
         vec![]
     }
@@ -5360,6 +5366,7 @@ impl Tab {
             let nested_session_messages = terminal_output.drain_nested_session_messages();
             let clipboard_update = terminal_output.drain_clipboard_update();
             let desktop_notifications = terminal_output.drain_desktop_notifications();
+            let kitty_clipboard = terminal_output.drain_kitty_clipboard();
             let osc7_cwd = terminal_output.drain_osc7_cwd();
             let prompt_returned = terminal_output.drain_prompt_return();
             let pane_signals = terminal_output.drain_pane_signals();
@@ -5398,6 +5405,14 @@ impl Tab {
                             pane_id: pid,
                             notifications: desktop_notifications,
                         });
+            }
+            if !kitty_clipboard.is_empty() {
+                let _ = self
+                    .senders
+                    .send_to_screen(ScreenInstruction::ForwardKittyClipboard {
+                        pane_id: pid,
+                        sequences: kitty_clipboard,
+                    });
             }
             if let Some(path) = osc7_cwd {
                 let _ = self

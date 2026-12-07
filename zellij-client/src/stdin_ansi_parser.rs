@@ -242,6 +242,10 @@ pub struct ParseOutput {
     /// in the keyboard-parser path, because the residue scrubber
     /// strips all OSC bytes before the keyboard parser sees them.
     pub desktop_notifications: Vec<Vec<u8>>,
+    /// Complete OSC 5522 sequences (paste events and clipboard read replies) from the host,
+    /// destined for the focused pane. Kept out of the keyboard path because the residue
+    /// scrubber strips every OSC.
+    pub kitty_clipboard: Vec<Vec<u8>>,
     /// Residue bytes that were not classified as host replies. These are
     /// the bytes the caller should feed to the keyboard parser.
     pub residue: Vec<u8>,
@@ -600,6 +604,12 @@ impl StdinAnsiParser {
                     if payload.starts_with(b"99;") {
                         out.desktop_notifications
                             .push(payload.get(3..).unwrap_or_default().to_vec());
+                        continue;
+                    } else if payload.starts_with(b"5522;") {
+                        let mut bytes = b"\x1b]".to_vec();
+                        bytes.extend_from_slice(&payload);
+                        bytes.extend_from_slice(b"\x1b\\");
+                        out.kitty_clipboard.push(bytes);
                         continue;
                     } else if let Some(reply) = HostReply::from_osc_payload(&payload) {
                         out.replies.push(reply);

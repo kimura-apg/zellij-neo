@@ -1037,6 +1037,10 @@ pub struct Grid {
     pub mouse_mode: MouseMode,
     pub mouse_tracking: MouseTracking,
     pub focus_event_tracking: bool,
+    /// Has the app subscribed to Kitty clipboard paste events via `CSI ? 5522 h`?
+    pub kitty_clipboard_paste_events: bool,
+    /// Raw OSC 5522 sequences the app emitted, relayed verbatim to the host terminal.
+    pub pending_kitty_clipboard: Vec<String>,
     /// Has the app in this pane subscribed to host color-palette theme
     /// notifications via `CSI ? 2031 h`? When true, host-emitted DSR 997
     /// notifications (received by the client and forwarded as
@@ -1435,6 +1439,8 @@ impl Grid {
             mouse_mode: MouseMode::default(),
             mouse_tracking: MouseTracking::default(),
             focus_event_tracking: false,
+            kitty_clipboard_paste_events: false,
+            pending_kitty_clipboard: Vec::new(),
             color_palette_notification_enabled: false,
             character_cell_size,
             search_results: Default::default(),
@@ -1500,6 +1506,7 @@ impl Grid {
         self.mouse_mode = MouseMode::NoEncoding;
         self.mouse_tracking = MouseTracking::Off;
         self.focus_event_tracking = false;
+        self.kitty_clipboard_paste_events = false;
         self.supports_kitty_keyboard_protocol = false;
         self.color_palette_notification_enabled = false;
     }
@@ -3337,6 +3344,7 @@ impl Grid {
         self.mouse_mode = MouseMode::NoEncoding;
         self.mouse_tracking = MouseTracking::Off;
         self.focus_event_tracking = false;
+        self.kitty_clipboard_paste_events = false;
         self.cursor_is_hidden = false;
         self.supports_kitty_keyboard_protocol = false;
         self.set_scroll_region_to_viewport_size();
@@ -5819,6 +5827,24 @@ impl Handler for Grid {
                 }
             },
 
+            b"5522" => {
+                if params.len() < 2 {
+                    return;
+                }
+                let mut sequence = String::from("\u{1b}]5522");
+                for param in &params[1..] {
+                    match str::from_utf8(param) {
+                        Ok(param) => {
+                            sequence.push(';');
+                            sequence.push_str(param);
+                        },
+                        Err(_) => return,
+                    }
+                }
+                sequence.push_str(terminator);
+                self.pending_kitty_clipboard.push(sequence);
+            },
+
             // Set clipboard.
             b"52" => {
                 if params.len() < 3 {
@@ -6173,6 +6199,9 @@ impl Handler for Grid {
                         1004 => {
                             self.focus_event_tracking = false;
                         },
+                        5522 => {
+                            self.kitty_clipboard_paste_events = false;
+                        },
                         1005 => {
                             self.mouse_mode = MouseMode::NoEncoding;
                         },
@@ -6291,6 +6320,9 @@ impl Handler for Grid {
                         },
                         1004 => {
                             self.focus_event_tracking = true;
+                        },
+                        5522 => {
+                            self.kitty_clipboard_paste_events = true;
                         },
                         1005 => {
                             self.mouse_mode = MouseMode::Utf8;
