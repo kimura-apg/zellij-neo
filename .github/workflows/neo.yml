@@ -1,0 +1,96 @@
+name: neo
+
+on:
+  schedule:
+    - cron: "0 18 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  UPSTREAM: zellij-org/zellij
+  # Space-separated commits on this branch to replay onto upstream/main; bump when the patch changes.
+  PATCH_COMMITS: 65ff03622
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.base.outputs.tag }}
+      skip: ${{ steps.base.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git remote add upstream "https://github.com/${UPSTREAM}.git"
+          git fetch --quiet upstream main
+          tag="neo-$(git rev-parse --short=9 upstream/main)-${PATCH_COMMITS// /-}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          git checkout -q -B build upstream/main
+          if ! git -c user.name=neo -c user.email=neo@invalid cherry-pick -x ${PATCH_COMMITS}; then
+            title="Patch no longer applies on upstream main ($(git rev-parse --short upstream/main))"
+            gh issue create --title "$title" --body "Cherry-pick of ${PATCH_COMMITS} conflicts. Rebase the patch on upstream/main by hand and update PATCH_COMMITS in .github/workflows/neo.yml." || true
+            exit 1
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            name: linux-x86_64
+          - runner: macos-14
+            name: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Replay patch on upstream main
+        run: |
+          git remote add upstream "https://github.com/${UPSTREAM}.git"
+          git fetch --quiet upstream main
+          git checkout -q -B build upstream/main
+          git -c user.name=neo -c user.email=neo@invalid cherry-pick -x ${PATCH_COMMITS}
+      - name: Test
+        if: matrix.name == 'linux-x86_64'
+        run: cargo test -p zellij-server -p zellij-client 5522
+      - name: Build
+        run: cargo build --release --bin zellij
+      - name: Package
+        run: tar -C target/release -czf "zellij-neo-${{ matrix.name }}.tar.gz" zellij
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zellij-neo-${{ matrix.name }}
+          path: zellij-neo-${{ matrix.name }}.tar.gz
+
+  release:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zellij-neo-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release create "$TAG" zellij-neo-*.tar.gz --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" --notes "upstream main + ${PATCH_COMMITS}" --latest
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName --jq '.[4:][].tagName' \
+            | xargs -r -n1 gh release delete --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
