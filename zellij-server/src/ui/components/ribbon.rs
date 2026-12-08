@@ -69,6 +69,8 @@ pub fn ribbon(
         }
     } else if flags.hovered {
         colors.ribbon_hover_style()
+    } else if content.selected && flags.anchored {
+        anchored_selected_declaration(&colors)
     } else if content.selected {
         colors.ribbon_selected
     } else {
@@ -119,6 +121,78 @@ pub fn ribbon(
         RESET_STYLES
     ));
     stringified.as_bytes().to_vec()
+}
+
+// 65% of the selected colour, so a tab that holds focus only through a nested session stands out from the plain selected tab.
+const ANCHORED_DEPTH_PERCENT: u16 = 65;
+
+fn luminance((r, g, b): (u8, u8, u8)) -> u32 {
+    2126 * r as u32 + 7152 * g as u32 + 722 * b as u32
+}
+
+fn anchored_selected_declaration(colors: &zellij_utils::data::Styling) -> StyleDeclaration {
+    let selected = colors.ribbon_selected;
+    let PaletteColor::Rgb((r, g, b)) = selected.background else {
+        return selected;
+    };
+    let deepen = |channel: u8| (channel as u16 * ANCHORED_DEPTH_PERCENT / 100) as u8;
+    let background = (deepen(r), deepen(g), deepen(b));
+    let base = match (selected.base, colors.text_unselected.base) {
+        (PaletteColor::Rgb(own), PaletteColor::Rgb(light))
+            if luminance(light).abs_diff(luminance(background))
+                > luminance(own).abs_diff(luminance(background)) =>
+        {
+            PaletteColor::Rgb(light)
+        },
+        _ => selected.base,
+    };
+    StyleDeclaration {
+        background: PaletteColor::Rgb(background),
+        base,
+        ..selected
+    }
+}
+
+#[cfg(test)]
+mod anchored_tests {
+    use super::*;
+    use zellij_utils::data::Styling;
+
+    #[test]
+    fn the_anchored_background_is_a_deeper_shade_of_the_selected_one() {
+        let mut colors = Styling::default();
+        colors.ribbon_selected.background = PaletteColor::Rgb((200, 100, 50));
+        let declaration = anchored_selected_declaration(&colors);
+        assert_eq!(declaration.background, PaletteColor::Rgb((130, 65, 32)));
+    }
+
+    #[test]
+    fn text_switches_to_the_light_colour_when_the_deeper_background_would_swallow_it() {
+        let mut colors = Styling::default();
+        colors.ribbon_selected.background = PaletteColor::Rgb((100, 200, 100));
+        colors.ribbon_selected.base = PaletteColor::Rgb((20, 20, 30));
+        colors.text_unselected.base = PaletteColor::Rgb((230, 230, 240));
+        let declaration = anchored_selected_declaration(&colors);
+        assert_eq!(declaration.base, PaletteColor::Rgb((230, 230, 240)));
+    }
+
+    #[test]
+    fn the_k_flag_a_plugin_sends_parses_as_anchored() {
+        let mut serialized = String::from("xk104,105");
+        let parsed =
+            crate::ui::components::text::parse_text_params(std::iter::once(&mut serialized));
+        assert!(parsed[0].selected && parsed[0].ribbon_flags.anchored);
+    }
+
+    #[test]
+    fn a_palette_index_colour_is_left_unchanged() {
+        let mut colors = Styling::default();
+        colors.ribbon_selected.background = PaletteColor::EightBit(2);
+        assert_eq!(
+            anchored_selected_declaration(&colors),
+            colors.ribbon_selected
+        );
+    }
 }
 
 pub fn mode_separator(label: Text, style: &Style, arrow_fonts: bool) -> Vec<u8> {

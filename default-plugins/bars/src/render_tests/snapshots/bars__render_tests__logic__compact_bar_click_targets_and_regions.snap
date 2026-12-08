@@ -1,5 +1,6 @@
 ---
 source: default-plugins/bars/src/render_tests/logic.rs
+assertion_line: 94
 expression: report.finish()
 ---
 == three tabs, width 120
@@ -189,7 +190,7 @@ session indicator None
 
 == dimmed, width 120
  0 │ Zellij (my-session) NORMAL  ← +3  Tab #4  Tab #5  Tab #6  Tab #7  Tab #8  Tab #9  Tab #10  +2 →      │
-   │aaaaaaaaaaaaaaaaaaaaaaaaaaaabccccccdeffffffffgeffffffffgeffffffffgeffffffffgeffffffffgeffffffffgefffffffffgbccccccdhhhhh│
+   │aaaaaaaaaaaaaaaaaaaaaaaaaaaabccccccdeffffffffgeffffffffgeffffffffghiiiiiiiijeffffffffgeffffffffgefffffffffgbccccccdkkkkk│
 
 a: fg=text_unselected.base bg=text_unselected.bg italic
 b: fg=text_unselected.bg bg=text_selected.e0 bold
@@ -198,7 +199,10 @@ d: fg=text_selected.e0 bg=text_unselected.bg bold
 e: fg=text_unselected.bg bg=ribbon_unselected.bg bold
 f: fg=ribbon_unselected.base bg=ribbon_unselected.bg italic
 g: fg=ribbon_unselected.bg bg=text_unselected.bg bold
-h: fg=text_unselected.bg bg=text_unselected.bg
+h: fg=text_unselected.bg bg=rgb(12,65,130) bold
+i: fg=ribbon_selected.base bg=rgb(12,65,130) bold
+j: fg=rgb(12,65,130) bg=text_unselected.bg bold
+k: fg=text_unselected.bg bg=text_unselected.bg
 click targets │oooooooooooooooooooooooooooo2222222233333333334444444444555555555566666666667777777777888888888899999999999aaaaaaaaeeeee│
 regions       │....................mmmmmmmm<<<<<<<<33333333334444444444555555555566666666667777777777888888888899999999999>>>>>>>>.....│
 segments      36..46=3 46..56=4 56..66=5 66..76=6 76..86=7 86..96=8 96..107=9
@@ -212,9 +216,9 @@ a: fg=text_unselected.base bg=text_unselected.bg italic
 b: fg=text_unselected.bg bg=text_selected.e0 bold
 c: fg=ribbon_unselected.base bg=text_selected.e0 italic
 d: fg=text_selected.e0 bg=text_unselected.bg bold
-e: fg=text_unselected.bg bg=ribbon_unselected.bg bold
-f: fg=ribbon_unselected.base bg=ribbon_unselected.bg italic
-g: fg=ribbon_unselected.bg bg=text_unselected.bg bold
+e: fg=text_unselected.bg bg=rgb(12,65,130) bold
+f: fg=ribbon_selected.base bg=rgb(12,65,130) bold
+g: fg=rgb(12,65,130) bg=text_unselected.bg bold
 h: fg=text_unselected.bg bg=text_unselected.bg
 click targets │oooooooooooooooooooooooooooo55555555666666666677777777eeeeee│
 regions       │....................mmmmmmmm<<<<<<<<6666666666>>>>>>>>......│

@@ -11,6 +11,7 @@ pub fn render_tab(
     separator: &str,
     dimmed: bool,
     max_width: usize,
+    anchor_host_tab: bool,
     marker: Option<crate::tab_marker::TabMarker>,
 ) -> LinePart {
     let (part, len) = crate::tab_ribbon::tab_ribbon(
@@ -21,6 +22,7 @@ pub fn render_tab(
             is_hovered,
             is_dragged,
             dimmed,
+            anchor_host_tab,
             separator_width: graphemes::display_width(separator),
             max_width,
         },
@@ -42,6 +44,7 @@ pub fn tab_style(
     capabilities: PluginCapabilities,
     dimmed: bool,
     max_width: usize,
+    anchor_host_tab: bool,
 ) -> LinePart {
     let separator = tab_separator(capabilities);
 
@@ -64,6 +67,7 @@ pub fn tab_style(
         separator,
         dimmed,
         max_width,
+        anchor_host_tab,
         marker,
     )
 }

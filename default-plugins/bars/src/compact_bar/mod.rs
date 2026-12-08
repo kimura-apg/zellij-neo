@@ -32,6 +32,7 @@ static ARROW_SEPARATOR: &str = "";
 
 const CONFIG_IS_TOOLTIP: &str = "is_tooltip";
 const CONFIG_TOGGLE_TOOLTIP_KEY: &str = "tooltip";
+const CONFIG_HIGHLIGHT_HOST_TAB: &str = "highlight_host_tab";
 const MSG_TOGGLE_TOOLTIP: &str = "toggle_tooltip";
 const MSG_TOGGLE_PERSISTED_TOOLTIP: &str = "toggle_persisted_tooltip";
 const MSG_LAUNCH_TOOLTIP: &str = "launch_tooltip_if_not_launched";
@@ -1110,7 +1111,11 @@ impl CompactBar {
             }
 
             let compose = |hovered: Option<CompactRegion>| {
-                let tab_data = prepare_tab_data(client, hovered, cols);
+                let highlight_host_tab = slot
+                    .config
+                    .get(CONFIG_HIGHLIGHT_HOST_TAB)
+                    .map_or(true, |value| value != "false");
+                let tab_data = prepare_tab_data(client, hovered, cols, highlight_host_tab);
                 let rendered_tabs: Vec<String> =
                     tab_data.tabs.iter().map(|t| t.part.clone()).collect();
                 let active_tab_position = tab_data.active_tab_index;
@@ -1211,6 +1216,7 @@ fn prepare_tab_data(
     client: &ClientState,
     hovered: Option<CompactRegion>,
     cols: usize,
+    highlight_host_tab: bool,
 ) -> TabRenderData {
     let max_tab_width =
         cols.saturating_sub(zellij_tile::graphemes::display_width(line::PREFIX_TEXT));
@@ -1219,6 +1225,7 @@ fn prepare_tab_data(
     let mut is_alternate_tab = false;
     let dimmed = client.mode_info.session_ascended == Some(true)
         || client.mode_info.session_dimmed == Some(true);
+    let anchor_host_tab = highlight_host_tab && client.mode_info.session_dimmed == Some(true);
 
     for tab in &client.tabs {
         let tab_name = get_tab_display_name(client, tab);
@@ -1242,6 +1249,7 @@ fn prepare_tab_data(
             client.mode_info.capabilities,
             dimmed,
             max_tab_width,
+            anchor_host_tab,
         );
 
         is_alternate_tab = !is_alternate_tab;
@@ -1501,8 +1509,35 @@ mod tests {
         }
     }
 
+    fn is_anchored(part: &str) -> bool {
+        part.trim_start_matches("\u{1b}Pzribbon;")
+            .chars()
+            .take_while(|c| "xzdhaonbk".contains(*c))
+            .any(|c| c == 'k')
+    }
+
+    #[test]
+    fn only_the_active_tab_of_a_host_whose_nested_session_has_focus_is_anchored() {
+        let mut client = named_client(&["apg", "own", "Harness"], 1, None);
+        client.mode_info.session_dimmed = Some(true);
+        let tabs = prepare_tab_data(&client, None, 100, true).tabs;
+        let anchored: Vec<bool> = tabs.iter().map(|tab| is_anchored(&tab.part)).collect();
+        assert_eq!(anchored, vec![false, true, false]);
+    }
+
+    #[test]
+    fn the_option_and_a_normal_session_both_leave_tabs_unanchored() {
+        let mut client = named_client(&["apg", "own"], 1, None);
+        client.mode_info.session_dimmed = Some(true);
+        let off = prepare_tab_data(&client, None, 100, false).tabs;
+        assert!(off.iter().all(|tab| !is_anchored(&tab.part)));
+        client.mode_info.session_dimmed = None;
+        let normal = prepare_tab_data(&client, None, 100, true).tabs;
+        assert!(normal.iter().all(|tab| !is_anchored(&tab.part)));
+    }
+
     fn compose(client: &ClientState, cols: usize) -> (Vec<LinePart>, Vec<String>, usize) {
-        let tab_data = prepare_tab_data(client, None, cols);
+        let tab_data = prepare_tab_data(client, None, cols, true);
         let rendered: Vec<String> = tab_data.tabs.iter().map(|t| t.part.clone()).collect();
         let active = tab_data.active_tab_index;
         let output = tab_line(
@@ -1526,7 +1561,7 @@ mod tests {
     fn a_compact_tab_named_with_clusters_has_its_rendered_width_as_its_length() {
         let name = format!("e\u{301}{}日本", FAMILY);
         let client = named_client(&[name.as_str()], 0, None);
-        let tab_data = prepare_tab_data(&client, None, 100);
+        let tab_data = prepare_tab_data(&client, None, 100, true);
         let tab = &tab_data.tabs[0];
         assert_eq!(tab.len, rendered_width(std::slice::from_ref(tab)));
         assert!(strip_ansi(&tab.part).contains(&name));

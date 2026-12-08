@@ -21,6 +21,7 @@ pub fn render_tab(
             is_hovered,
             is_dragged,
             dimmed,
+            anchor_host_tab: false,
             separator_width: graphemes::display_width(separator),
             max_width,
         },

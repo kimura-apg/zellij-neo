@@ -23,6 +23,7 @@ pub struct TabLook {
     pub is_hovered: bool,
     pub is_dragged: bool,
     pub dimmed: bool,
+    pub anchor_host_tab: bool,
     pub separator_width: usize,
     pub max_width: usize,
 }
@@ -70,7 +71,10 @@ pub fn tab_ribbon(
     }
 
     let mut ribbon = Text::from(content).unpadded();
-    if !look.dimmed {
+    let anchored = look.anchor_host_tab && tab.active;
+    if anchored {
+        ribbon = ribbon.selected().anchored();
+    } else if !look.dimmed {
         if tab.active {
             ribbon = ribbon.selected();
         } else if on_hover_fill {
@@ -84,12 +88,12 @@ pub fn tab_ribbon(
             .color_indices(3, bracket_indices.clone())
             .color_range(3, marker_range.clone());
     }
-    if look.dimmed {
+    if look.dimmed && !anchored {
         ribbon = ribbon
             .unbold_range(text_range.clone())
             .unbold_indices(bracket_indices.clone());
     }
-    if look.dimmed || look.is_dragged {
+    if (look.dimmed && !anchored) || look.is_dragged {
         ribbon = ribbon
             .italic_range(text_range)
             .italic_indices(bracket_indices);

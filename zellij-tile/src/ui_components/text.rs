@@ -26,6 +26,7 @@ pub struct Text {
     overflow: bool,
     unpadded: bool,
     open_start: bool,
+    anchored: bool,
 }
 
 impl From<StyledText> for Text {
@@ -99,6 +100,11 @@ impl Text {
     }
     pub fn open_start(mut self) -> Self {
         self.open_start = true;
+        self
+    }
+    /// Draws a selected ribbon in a deeper shade, for a tab that only holds the focus indirectly.
+    pub fn anchored(mut self) -> Self {
+        self.anchored = true;
         self
     }
     pub fn dim_indices(mut self, mut indices: Vec<usize>) -> Self {
@@ -816,6 +822,7 @@ impl Text {
                     overflow: self.overflow,
                     unpadded: self.unpadded,
                     open_start: self.open_start,
+                    anchored: self.anchored,
                 }
             })
             .collect()
@@ -888,6 +895,10 @@ impl Text {
 
         if self.open_start {
             prefix.push('b');
+        }
+
+        if self.anchored {
+            prefix.push('k');
         }
 
         format!("{}{}{}", prefix, indices, text)
