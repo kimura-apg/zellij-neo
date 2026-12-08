@@ -17,7 +17,7 @@ permissions:
 env:
   UPSTREAM: zellij-org/zellij
   # Space-separated commits on this branch to replay onto upstream/main; bump when the patch changes.
-  PATCH_COMMITS: 65ff03622
+  PATCH_COMMITS: 65ff03622 fd5e7d47a
 
 jobs:
   prepare:
