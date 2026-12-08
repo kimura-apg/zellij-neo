@@ -11781,3 +11781,80 @@ fn mode_5522_toggles_the_paste_events_flag() {
     vte_parser.feed(&mut grid, b"\x1b[?5522l");
     assert!(!grid.kitty_clipboard_paste_events);
 }
+
+#[test]
+fn unicode_placeholders_draw_the_virtually_placed_image_row_by_row() {
+    let (mut grid, _store) = new_kitty_grid(10, 40);
+    let mut vte_parser = vt_parser::Parser::new();
+    let mut interceptor = KittyApcInterceptor::new();
+    feed_kitty_bytes(
+        &mut grid,
+        &mut vte_parser,
+        &mut interceptor,
+        &kitty_apc("a=t,f=24,s=20,v=40,i=7,q=2", &rgb_raster(20, 40)),
+    );
+    feed_kitty_bytes(
+        &mut grid,
+        &mut vte_parser,
+        &mut interceptor,
+        &kitty_apc("a=p,U=1,q=2,i=7,p=1,c=2,r=2", &[]),
+    );
+    let cells = "\u{10EEEE}\u{305}\u{305}\u{10EEEE}\u{305}\u{30D}";
+    let second_row = "\u{10EEEE}\u{30D}\u{305}\u{10EEEE}\u{30D}\u{30D}";
+    let text = format!("\x1b[38;2;0;0;7m\x1b[58:2::0:0:1m  {cells}\r\n  {second_row}\x1b[0m");
+    feed_kitty_bytes(
+        &mut grid,
+        &mut vte_parser,
+        &mut interceptor,
+        text.as_bytes(),
+    );
+    assert_eq!(
+        grid.kitty_placement_count(),
+        0,
+        "a virtual placement is not a real one"
+    );
+    let (_, _, chunks) = grid.read_changes(0, 0);
+    let mut chunks: Vec<_> = chunks
+        .iter()
+        .map(|c| {
+            (
+                c.cell_y,
+                c.cell_x,
+                c.source_px_y,
+                c.source_px_width,
+                c.source_px_height,
+            )
+        })
+        .collect();
+    chunks.sort();
+    assert_eq!(chunks, vec![(0, 2, 0, 20, 20), (1, 2, 20, 20, 20)]);
+}
+
+#[test]
+fn erasing_the_placeholder_text_removes_the_image() {
+    let (mut grid, _store) = new_kitty_grid(10, 40);
+    let mut vte_parser = vt_parser::Parser::new();
+    let mut interceptor = KittyApcInterceptor::new();
+    feed_kitty_bytes(
+        &mut grid,
+        &mut vte_parser,
+        &mut interceptor,
+        &kitty_apc("a=t,f=24,s=20,v=40,i=7,q=2", &rgb_raster(20, 40)),
+    );
+    feed_kitty_bytes(
+        &mut grid,
+        &mut vte_parser,
+        &mut interceptor,
+        &kitty_apc("a=p,U=1,q=2,i=7,p=1,c=2,r=2", &[]),
+    );
+    let text = "\x1b[38;2;0;0;7m\x1b[58:2::0:0:1m\u{10EEEE}\u{305}\u{305}\x1b[0m";
+    feed_kitty_bytes(
+        &mut grid,
+        &mut vte_parser,
+        &mut interceptor,
+        text.as_bytes(),
+    );
+    assert_eq!(grid.read_changes(0, 0).2.len(), 1);
+    feed_kitty_bytes(&mut grid, &mut vte_parser, &mut interceptor, b"\x1b[2J");
+    assert!(grid.read_changes(0, 0).2.is_empty());
+}

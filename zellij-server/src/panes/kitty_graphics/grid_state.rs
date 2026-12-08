@@ -1,4 +1,5 @@
 use super::parser::{DecodedImage, KittyCommand, KittyError, KittyErrorCode};
+use super::placeholder;
 use super::store::{InternalImageId, KittyImageStore, ScaledImageKey};
 use crate::panes::sixel::PixelRect;
 use std::cell::RefCell;
@@ -73,6 +74,13 @@ impl KittyReplyData {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VirtualPlacement {
+    pub internal_id: InternalImageId,
+    pub cols: u16,
+    pub rows: u16,
+}
+
 #[derive(Debug, Clone)]
 pub struct KittyGrid {
     character_cell_size: Rc<RefCell<Option<SizeInPixels>>>,
@@ -80,6 +88,7 @@ pub struct KittyGrid {
     image_ids: HashMap<u32, InternalImageId>,
     image_numbers: HashMap<u32, Vec<u32>>,
     placements: Vec<KittyPlacement>,
+    virtual_placements: HashMap<(u32, u32), VirtualPlacement>,
     next_synthetic_image_id: u32,
     front_drops: u64,
     merged_rows: u64,
@@ -129,6 +138,7 @@ impl KittyGrid {
             image_ids: HashMap::new(),
             image_numbers: HashMap::new(),
             placements: Vec::new(),
+            virtual_placements: HashMap::new(),
             next_synthetic_image_id: u32::MAX,
             front_drops: 0,
             merged_rows: 0,
@@ -174,6 +184,151 @@ impl KittyGrid {
     pub fn placement_count(&self) -> usize {
         self.placements.len()
     }
+    pub fn has_virtual_placements(&self) -> bool {
+        !self.virtual_placements.is_empty()
+    }
+    fn clear_virtual_placements(&mut self) {
+        let mut store = self.kitty_image_store.borrow_mut();
+        for (_, placement) in self.virtual_placements.drain() {
+            store.remove_placement_ref(placement.internal_id);
+        }
+    }
+    fn drop_virtual_placements_of(&mut self, image_id: u32) {
+        let mut store = self.kitty_image_store.borrow_mut();
+        self.virtual_placements.retain(|(id, _), placement| {
+            if *id == image_id {
+                store.remove_placement_ref(placement.internal_id);
+                false
+            } else {
+                true
+            }
+        });
+    }
+    // Unicode-placeholder placement: only the grid box is recorded; the image appears wherever
+    // placeholder cells are printed (see `placeholder_chunks_for_row`).
+    pub fn place_virtual(
+        &mut self,
+        pane_image_id: u32,
+        internal: InternalImageId,
+        command: &KittyCommand,
+        cell: SizeInPixels,
+    ) -> Result<(), KittyError> {
+        if pane_image_id == 0 {
+            return Err(einval(command, "virtual placement needs an image id"));
+        }
+        let (image_w, image_h) = {
+            let store = self.kitty_image_store.borrow();
+            let image = store
+                .get(internal)
+                .ok_or_else(|| enoent(command, "unknown image id"))?;
+            (image.width as usize, image.height as usize)
+        };
+        let ceil_div = |a: usize, b: usize| ((a + b - 1) / b).max(1);
+        let (cols, rows) = match (command.columns as usize, command.rows as usize) {
+            (0, 0) => (
+                ceil_div(image_w, cell.width),
+                ceil_div(image_h, cell.height),
+            ),
+            (c, 0) => (c, ceil_div(c * cell.width * image_h, image_w * cell.height)),
+            (0, r) => (ceil_div(r * cell.height * image_w, image_h * cell.width), r),
+            (c, r) => (c, r),
+        };
+        let to_u16 = |value: usize| u16::try_from(value).unwrap_or(u16::MAX);
+        let key = (pane_image_id, command.placement_id.unwrap_or(0));
+        let placement = VirtualPlacement {
+            internal_id: internal,
+            cols: to_u16(cols),
+            rows: to_u16(rows),
+        };
+        let mut store = self.kitty_image_store.borrow_mut();
+        if let Some(previous) = self.virtual_placements.insert(key, placement) {
+            store.remove_placement_ref(previous.internal_id);
+        }
+        store.add_placement_ref(internal);
+        Ok(())
+    }
+    fn virtual_placement_for(&self, image_id: u32, placement_id: u32) -> Option<VirtualPlacement> {
+        self.virtual_placements
+            .get(&(image_id, placement_id))
+            .copied()
+            .or_else(|| {
+                if placement_id != 0 {
+                    return None;
+                }
+                self.virtual_placements
+                    .iter()
+                    .filter(|((id, _), _)| *id == image_id)
+                    .min_by_key(|((_, id), _)| *id)
+                    .map(|(_, placement)| *placement)
+            })
+    }
+    pub fn placeholder_chunks_for_row(
+        &self,
+        cells: &[crate::panes::terminal_character::TerminalCharacter],
+        y: usize,
+        x_offset: usize,
+        y_offset: usize,
+        out: &mut Vec<KittyImageChunk>,
+    ) {
+        let Some(cell) = *self.character_cell_size.borrow() else {
+            return;
+        };
+        for run in placeholder::runs_in_row(cells, y) {
+            let Some(virtual_placement) =
+                self.virtual_placement_for(run.first.image_id, run.first.placement_id)
+            else {
+                continue;
+            };
+            let internal = virtual_placement.internal_id;
+            let (image_w, image_h) = match self.kitty_image_store.borrow().get(internal) {
+                Some(image) => (image.width as usize, image.height as usize),
+                None => continue,
+            };
+            let Some(geometry) =
+                placeholder::run_geometry(&run, &virtual_placement, (image_w, image_h), cell)
+            else {
+                continue;
+            };
+            let full_image = PixelRect {
+                x: 0,
+                y: 0,
+                width: image_w,
+                height: image_h,
+            };
+            let variant = ScaledImageKey {
+                source: full_image,
+                size: geometry.scaled_size,
+            };
+            if !self.ensure_scaled_variant(internal, variant) {
+                continue;
+            }
+            out.push(placeholder::chunk_from_geometry(
+                &run, &geometry, internal, full_image, x_offset, y_offset,
+            ));
+        }
+    }
+    fn ensure_scaled_variant(&self, internal: InternalImageId, key: ScaledImageKey) -> bool {
+        let mut store = self.kitty_image_store.borrow_mut();
+        if store.scaled_variant(internal, key).is_some() {
+            return true;
+        }
+        let bytes = key.size.0.saturating_mul(key.size.1).saturating_mul(4);
+        if !store.reserve_scaled_variant(internal, key, bytes) {
+            return false;
+        }
+        let scaled = match store.get(internal) {
+            Some(image) => scale_rgba(
+                &image.rgba,
+                image.width as usize,
+                image.height as usize,
+                key.size.0,
+                key.size.1,
+            ),
+            None => return false,
+        };
+        store.add_scaled_variant(internal, key, scaled);
+        true
+    }
     pub fn pane_image_id_map(&self) -> &HashMap<u32, InternalImageId> {
         &self.image_ids
     }
@@ -204,6 +359,7 @@ impl KittyGrid {
         };
         if pane_image_id != 0 {
             if let Some(old_internal) = self.image_ids.get(&pane_image_id).copied() {
+                self.drop_virtual_placements_of(pane_image_id);
                 let mut store = self.kitty_image_store.borrow_mut();
                 let mut kept = Vec::with_capacity(self.placements.len());
                 for placement in self.placements.drain(..) {
@@ -449,6 +605,24 @@ impl KittyGrid {
         let specifier = command.delete_specifier.unwrap_or('a');
         let uppercase = specifier.is_ascii_uppercase();
         let lower = specifier.to_ascii_lowercase();
+        match lower {
+            'a' => self.clear_virtual_placements(),
+            'i' => {
+                if let Some(image_id) = command.image_id {
+                    self.drop_virtual_placements_of(image_id);
+                }
+            },
+            'n' => {
+                let latest = command
+                    .image_number
+                    .and_then(|number| self.image_numbers.get(&number))
+                    .and_then(|ids| ids.last().copied());
+                if let Some(image_id) = latest {
+                    self.drop_virtual_placements_of(image_id);
+                }
+            },
+            _ => {},
+        }
         let cell = *self.character_cell_size.borrow();
         let geometry_needed = matches!(lower, 'a' | 'c' | 'p' | 'q' | 'x' | 'y');
         let cell = match (cell, geometry_needed) {
@@ -927,6 +1101,7 @@ impl KittyGrid {
         self.previous_cell_size = *self.character_cell_size.borrow();
     }
     pub fn clear_all_placements(&mut self) {
+        self.clear_virtual_placements();
         let mut store = self.kitty_image_store.borrow_mut();
         for placement in self.placements.drain(..) {
             store.free(placement.internal_id);

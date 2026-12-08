@@ -2216,6 +2216,7 @@ impl Grid {
         let shiftable = crate::output::row_shifts_enabled()
             && !self.sixel_grid.has_images()
             && self.kitty_grid.placement_count() == 0
+            && !self.kitty_grid.has_virtual_placements()
             && self.search_results.selections.is_empty()
             && self.selection.is_empty()
             && self.viewport.len() == self.height
@@ -2304,13 +2305,24 @@ impl Grid {
         if self.kitty_settle_placements_below_the_viewport() {
             self.kitty_reanchor_all_from_pixels();
         }
-        let kitty_image_chunks = self.kitty_grid.viewport_kitty_chunks(
+        let mut kitty_image_chunks = self.kitty_grid.viewport_kitty_chunks(
             self.height,
             self.lines_above.len(),
             self.width,
             x_offset,
             y_offset,
         );
+        if self.kitty_grid.has_virtual_placements() {
+            for (y, row) in self.viewport.iter().enumerate() {
+                self.kitty_grid.placeholder_chunks_for_row(
+                    &row.columns,
+                    y,
+                    x_offset,
+                    y_offset,
+                    &mut kitty_image_chunks,
+                );
+            }
+        }
         self.output_buffer.clear();
 
         (
@@ -4570,6 +4582,28 @@ impl Grid {
                     Ok(resolved) => resolved,
                     Err(e) => return Err(e),
                 };
+                if command.virtual_placement {
+                    let Some(cell) = *self.character_cell_size.borrow() else {
+                        return Err(KittyError {
+                            code: KittyErrorCode::Enotsupported,
+                            message: "cell size unknown".to_owned(),
+                            image_id: command.image_id,
+                            image_number: command.image_number,
+                            placement_id: command.placement_id,
+                            quiet: command.quiet,
+                        });
+                    };
+                    self.kitty_grid
+                        .place_virtual(pane_image_id, internal, &command, cell)?;
+                    self.render_full_viewport();
+                    self.mark_for_rerender();
+                    return Ok(KittyReplyData {
+                        image_id: Some(pane_image_id),
+                        image_number: command.image_number,
+                        placement_id: command.placement_id,
+                        quiet: command.quiet,
+                    });
+                }
                 let cursor_px = self.current_cursor_pixel_coordinates();
                 let cell = { *self.character_cell_size.borrow() };
                 let (cursor_px, cell) = match (cursor_px, cell) {
