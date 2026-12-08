@@ -77,6 +77,12 @@ jobs:
       - name: Test
         if: matrix.name == 'linux-x86_64'
         run: cargo test -p zellij-server -p zellij-client 5522
+      # bars.wasm is a committed prebuilt asset, so the patched plugin source must be compiled and swapped in
+      - name: Build patched bars plugin
+        run: |
+          rustup target add wasm32-wasip1
+          cargo build --release --target wasm32-wasip1 -p bars
+          cp target/wasm32-wasip1/release/bars.wasm zellij-utils/assets/plugins/bars.wasm
       - name: Build
         run: cargo build --release --bin zellij
       - name: Package
