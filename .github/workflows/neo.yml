@@ -98,6 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
           gh release create "$TAG" zellij-neo-*.tar.gz --repo "$GITHUB_REPOSITORY" \
             --title "$TAG" --notes "upstream main + ${PATCH_COMMITS}" --latest
           gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName --jq '.[4:][].tagName' \
